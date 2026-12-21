@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    body { font-family: Arial, sans-serif; color: #222; padding: 36px; font-size: 14px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #222; padding-bottom: 12px; }
+    .title { font-size: 24px; font-weight: bold; }
+    .subtitle { font-size: 13px; color: #555; margin-top: 4px; }
+    .meta { text-align: right; font-size: 14px; line-height: 1.5; }
+    .paid-stamp {
+      display: inline-block; margin-top: 6px; padding: 3px 10px;
+      border: 2px solid #15803d; color: #15803d; font-weight: bold;
+      font-size: 12px; border-radius: 4px; letter-spacing: 1px;
+    }
+    .info-grid { display: flex; justify-content: space-between; margin: 22px 0; line-height: 1.6; }
+    .info-box { width: 48%; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 10px 8px; text-align: left; }
+    th { background: #f4f4f4; font-weight: bold; }
+    .right { text-align: right; }
+    .subtotal-row td { font-weight: bold; border-top: 1px solid #bbb; border-bottom: none; padding-top: 10px; }
+    .deposit-row td { color: #15803d; border-bottom: none; padding-top: 4px; }
+    .total-row td { font-weight: bold; font-size: 17px; border-top: 2px solid #222; border-bottom: none; padding-top: 12px; }
+    .terms-box {
+      margin-top: 24px; padding: 12px 14px; background: #f8fafc;
+      border: 1px solid #e2e8f0; border-radius: 6px; font-size: 13px; color: #334155;
+    }
+    .footer { margin-top: 28px; font-size: 12px; color: #666; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="title">{{ company_name }}</div>
+      <div class="subtitle">Phone: {{ company_phone }}</div>
+    </div>
+    <div class="meta">
+      <strong>{{ doc_type }} #{{ invoice_num }}</strong><br>
+      Date: {{ date_str }}
+      {% if not is_estimate and due_date %}
+      <br>Due Date: {{ due_date }}
+      {% endif %}
+      {% if status == "PAID" %}
+      <br><span class="paid-stamp">PAID{% if payment_method %} — {{ payment_method }}{% endif %}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="info-grid">
+    <div class="info-box">
+      <strong>{% if is_estimate %}Prepared For:{% else %}Bill To:{% endif %}</strong><br>
+      {{ client_name }}
+    </div>
+    <div class="info-box" style="text-align:right;">
+      <strong>Job / Site:</strong><br>
+      {{ job_site }}
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Job Details / Description</th>
+        <th class="right">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if labor_hours > 0 %}
+      <tr>
+        <td>Labor — {{ labor_hours }} hrs @ ${{ "%.2f"|format(hourly_rate) }}/hr</td>
+        <td class="right">${{ "%.2f"|format(labor_total) }}</td>
+      </tr>
+      {% endif %}
+      {% for item in expenses %}
+      <tr>
+        <td>{{ item.description }}</td>
+        <td class="right">${{ "%.2f"|format(item.amount) }}</td>
+      </tr>
+      {% endfor %}
+
+      {% if deposit_paid and deposit_paid > 0 %}
+      <tr class="subtotal-row">
+        <td>Subtotal</td>
+        <td class="right">${{ "%.2f"|format(subtotal) }}</td>
+      </tr>
+      <tr class="deposit-row">
+        <td>{% if status == "PAID" %}Amount Paid{% if paid_date %} ({{ paid_date }}){% endif %}{% else %}Deposit / Amount Paid{% endif %}</td>
+        <td class="right">-${{ "%.2f"|format(deposit_paid) }}</td>
+      </tr>
+      <tr class="total-row">
+        <td>{% if is_estimate %}Estimated Balance{% else %}Balance Due{% endif %}</td>
+        <td class="right">${{ "%.2f"|format(balance_due) }}</td>
+      </tr>
+      {% else %}
+      <tr class="total-row">
+        <td>{% if is_estimate %}Estimated Total{% else %}Total Due{% endif %}</td>
+        <td class="right">${{ "%.2f"|format(grand_total) }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+
+  <div class="terms-box">
+    {% if is_estimate %}
+      <strong>Estimate Terms:</strong> This quote is an estimate for the work and materials described above. Final invoice total may reflect approved changes or actual materials used.
+    {% else %}
+      <strong>Payment Terms:</strong> {{ payment_terms }}{% if due_date %} (due by {{ due_date }}){% endif %}. Please reference Invoice #{{ invoice_num }} with your payment.
+    {% endif %}
+  </div>
+
+  <div class="footer">
+    Thank you for your business!
+  </div>
+</body>
+</html>
