@@ -8,10 +8,12 @@ import time
 import secrets
 import sqlite3
 import smtplib
+import asyncio
+import logging
 import base64
 from pathlib import Path
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, asynccontextmanager
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from typing import List, Optional
@@ -24,8 +26,32 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from weasyprint import HTML
 
 # Disable OpenAPI docs in production
+async def _cleanup_in_memory_stores():
+    while True:
+        await asyncio.sleep(3600)
+        now = time.time()
+        expired = [tok for tok, exp in list(_sessions.items()) if exp < now]
+        for tok in expired:
+            _sessions.pop(tok, None)
+        empty_ips = [ip for ip, ts in list(_failed_logins.items()) if not ts]
+        for ip in empty_ips:
+            _failed_logins.pop(ip, None)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(_cleanup_in_memory_stores())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+logger = logging.getLogger("maberne_invoicer")
+
 app = FastAPI(
     title="M.A. Berne Construction Invoicer",
+    lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -37,7 +63,7 @@ os.makedirs(PDF_DIR, exist_ok=True)
 
 client = OpenAI(
     base_url=os.getenv("LLM_BASE_URL", "http://localhost:1234/v1"),
-    api_key="lm-studio",
+    api_key=os.getenv("LLM_API_KEY", "lm-studio"),
     timeout=45.0,
     max_retries=1,
 )
@@ -129,7 +155,9 @@ def require_auth(request: Request, x_app_pin: Optional[str] = Header(None)):
 
 def is_valid_email(email: str) -> bool:
     e = (email or "").strip()
-    if not e or "@" not in e or " " in e:
+    if not e or "@" not in e:
+        return False
+    if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in e):
         return False
     if e.lower() == "customername@gmail.com":
         return False
@@ -1075,6 +1103,9 @@ def api_update_deposit(body: DepositRequest, request: Request, x_app_pin: Option
             raise HTTPException(status_code=400, detail=f"Deposit (${dep:.2f}) cannot exceed total (${total_f:.2f}).")
 
         terms = (body.payment_terms or old_terms or DEFAULT_PAYMENT_TERMS).strip()
+        allowed_terms = {"Due on receipt", "Net 15", "Net 30", "Net 45", "Net 60", DEFAULT_PAYMENT_TERMS}
+        if terms not in allowed_terms:
+            raise HTTPException(status_code=400, detail="Invalid payment terms.")
         due = calc_due_date(created_at, terms) if body.payment_terms else (due_date or calc_due_date(created_at, terms))
         data_dict = json.loads(payload_json) if payload_json else {"client_name": c_name, "job_site": "", "labor_hours": 0.0, "materials_or_expenses": []}
         rate = float(data_dict.get("hourly_rate") if data_dict.get("hourly_rate") is not None else get_client_info(c_name)["hourly_rate"])
@@ -1139,10 +1170,12 @@ def api_mark_paid(body: MarkPaidRequest, request: Request, x_app_pin: Optional[s
             payment_terms=terms, paid_date=paid_date, payment_method=pay_method,
         )
         with conn:
-            conn.execute(
-                "UPDATE invoices SET status='PAID', paid_date=?, payment_method=?, deposit_paid=?, pdf_path=? WHERE invoice_num=?",
+            cursor = conn.execute(
+                "UPDATE invoices SET status='PAID', paid_date=?, payment_method=?, deposit_paid=?, pdf_path=? WHERE invoice_num=? AND status='APPROVED'",
                 (paid_date, pay_method, float(total), pdf_path, inv_num),
             )
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=409, detail="Invoice status changed concurrently.")
 
     summary = format_summary(inv_num, data_dict, rate, labor_total, float(total), prefix="Paid", deposit_paid=float(total), due_date=due_date or "", payment_terms=terms)
     return {
@@ -1190,8 +1223,9 @@ def api_send_reminder(body: ReminderRequest, request: Request, x_app_pin: Option
             target_email, inv_num, c_name, balance_due, pdf_path,
             is_estimate=False, is_reminder=True, due_date=due_date or "",
         )
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Reminder email failed: {e}")
+    except Exception:
+        logger.exception("Failed to send reminder for invoice %s", inv_num)
+        raise HTTPException(status_code=502, detail="Failed to send reminder email.")
 
     now_str = datetime.now().strftime("%m/%d/%Y %H:%M")
     new_count = int(rem_count or 0) + 1
