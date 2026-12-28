@@ -463,7 +463,7 @@ def extract_with_llm(system_prompt: str, user_text: str, image_bytes: Optional[b
             temperature=0.0,
         )
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"LLM service unavailable: {type(e).__name__}")
+        raise HTTPException(status_code=503, detail="LLM service temporarily unavailable.")
 
     raw_json = (completion.choices[0].message.content or "").strip()
     return parse_json_object(raw_json)
@@ -1108,7 +1108,10 @@ def api_update_deposit(body: DepositRequest, request: Request, x_app_pin: Option
             raise HTTPException(status_code=400, detail="Invalid payment terms.")
         due = calc_due_date(created_at, terms) if body.payment_terms else (due_date or calc_due_date(created_at, terms))
         data_dict = json.loads(payload_json) if payload_json else {"client_name": c_name, "job_site": "", "labor_hours": 0.0, "materials_or_expenses": []}
-        rate = float(data_dict.get("hourly_rate") if data_dict.get("hourly_rate") is not None else get_client_info(c_name)["hourly_rate"])
+        try:
+            rate = float(data_dict.get("hourly_rate") if data_dict.get("hourly_rate") is not None else get_client_info(c_name)["hourly_rate"])
+        except (KeyError, TypeError, ValueError):
+            rate = DEFAULT_RATE
         labor_total = round(float(data_dict.get("labor_hours", 0.0)) * rate, 2)
         pdf_path = render_and_save_pdf(
             inv_num, created_at, data_dict, rate, labor_total, total_f,
@@ -1326,7 +1329,7 @@ def api_export_csv(request: Request, year: Optional[int] = Query(None), x_app_pi
         except Exception:
             p = {}
         hours = float(p.get("labor_hours", 0.0))
-        rate = float(p.get("hourly_rate") if p.get("hourly_rate") is not None else DEFAULT_RATE)
+        rate = float(p.get("hourly_rate") if p.get("hourly_rate") is not None else get_client_info(c_name)["hourly_rate"])
         exp_sum = round(sum(float(i.get("amount", 0.0)) for i in p.get("materials_or_expenses", [])), 2)
         total_f = float(total or 0.0)
         dep_f = float(dep_paid or 0.0)
@@ -2082,7 +2085,7 @@ checkSession();
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    html = MOBILE_HTML.replace("__COMPANY_NAME__", COMPANY_NAME)
+    html = MOBILE_HTML.replace("__COMPANY_NAME__", __import__("html").escape(COMPANY_NAME))
     return HTMLResponse(
         content=html,
         headers={

@@ -23,6 +23,7 @@ COPY templates ./templates
 
 RUN mkdir -p /app/data /app/pdfs && chown -R appuser:appuser /app
 
+ENV XDG_CACHE_HOME=/tmp/.cache
 USER appuser
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
