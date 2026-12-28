@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 import smtplib
 import base64
+from pathlib import Path
 from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -1388,10 +1389,11 @@ def api_list_invoices(request: Request, x_app_pin: Optional[str] = Header(None))
 def get_pdf(filename: str, request: Request, x_app_pin: Optional[str] = Header(None)):
     require_auth(request, x_app_pin)
     safe_name = os.path.basename(filename)
-    full_path = os.path.join(PDF_DIR, safe_name)
-    if not os.path.isfile(full_path):
+    pdf_dir = Path(PDF_DIR).resolve()
+    full_path = (pdf_dir / safe_name).resolve()
+    if not full_path.is_relative_to(pdf_dir) or not full_path.is_file():
         raise HTTPException(status_code=404, detail="PDF not found")
-    return FileResponse(full_path, media_type="application/pdf", filename=safe_name)
+    return FileResponse(str(full_path), media_type="application/pdf", filename=safe_name)
 
 
 @app.post("/webhook/message")
